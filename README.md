@@ -172,3 +172,41 @@ Drop a single 1024x1024 PNG with no alpha channel at
 `App/Assets.xcassets/AppIcon.appiconset/AppIcon.png` (same filename), then rebuild.
 Xcode derives all other sizes. The AUv3 extension uses the containing app's icon, so
 GarageBand picks it up automatically.
+
+## Releasing to TestFlight
+
+### Prerequisites
+
+- A paid Apple Developer team (`DEVELOPMENT_TEAM` in `Config/Shared.xcconfig`) with your Apple ID signed into Xcode.
+- An app record in App Store Connect with bundle ID `com.benbogart.soundfontplayer`. The extension (`.au`) needs no separate record.
+
+### Steps
+
+```sh
+make archive   # Release archive -> build/SoundFontPlayer.xcarchive
+make export    # App Store export -> build/export/*.ipa (nothing is uploaded)
+make upload    # export + upload to App Store Connect (Release/ExportOptions-upload.plist)
+```
+
+`make upload` relies on the Apple ID signed into Xcode. If you only have an App Store Connect API key, run `make export` and then:
+
+```sh
+xcrun altool --upload-app -f build/export/*.ipa -t ios --apiKey $ASC_API_KEY_ID --apiIssuer $ASC_API_ISSUER
+```
+
+Increment `CURRENT_PROJECT_VERSION` in `Config/Shared.xcconfig` before every upload; App Store Connect rejects a build number it has already seen for the same `MARKETING_VERSION`. The app and extension both read both values from that file, so they always match.
+
+The exported `.ipa` lands in `build/export/`.
+
+### TestFlight
+
+- Internal testers (up to 100 App Store Connect users) get builds immediately after processing.
+- External testers require Beta App Review, plus test notes, a contact email, and a privacy policy URL.
+
+### Export compliance
+
+`ITSAppUsesNonExemptEncryption` is set to `false` in `App/Info.plist` (no custom cryptography), so uploads do not prompt for export compliance.
+
+### Privacy manifests
+
+`App/PrivacyInfo.xcprivacy` and `AU/PrivacyInfo.xcprivacy` declare no tracking, no collected data, and no required-reason APIs. If you add UserDefaults, file timestamp, boot time or disk space APIs, declare them there.
