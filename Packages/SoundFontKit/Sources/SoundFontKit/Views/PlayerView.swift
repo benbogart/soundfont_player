@@ -55,6 +55,8 @@ public struct PlayerView: View {
       Text("\(model.activeVoices)")
         .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
         .accessibilityLabel("Active voices")
+        .accessibilityValue("\(model.activeVoices)")
+        .accessibilityIdentifier("voiceCount")
       Button { showKeyboard.toggle() } label: {
         Image(systemName: "pianokeys").symbolVariant(showKeyboard ? .fill : .none)
       }
