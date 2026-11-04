@@ -196,9 +196,15 @@ public final class SoundFontAudioUnit: AUAudioUnit, @unchecked Sendable {
   /// "Effects" group (addresses >= 2000) driving `effects`.
   private func makeCombinedTree() -> AUParameterTree {
     let engineTree = engine.getParameterTree()!
-    let engineObserver = engineTree.implementorValueObserver
-    let engineProvider = engineTree.implementorValueProvider
-    let engineString = engineTree.implementorStringFromValueCallback
+    // The SDK declares these block properties non-nullable, so Swift cannot see when the
+    // engine left one unset (it sets only the observer and provider) and a plain optional
+    // binding does not catch it; calling the null block segfaults. GarageBand asks every
+    // parameter for its display string on load, which is how this surfaced. Key-value
+    // coding returns a real nil, so probe through that before capturing.
+    func block<T>(_ key: String, _ value: T) -> T? { engineTree.value(forKey: key) == nil ? nil : value }
+    let engineObserver = block("implementorValueObserver", engineTree.implementorValueObserver)
+    let engineProvider = block("implementorValueProvider", engineTree.implementorValueProvider)
+    let engineString = block("implementorStringFromValueCallback", engineTree.implementorStringFromValueCallback)
 
     let effectGroup = AUParameterTree.createGroup(
       withIdentifier: "effects", name: "Effects",
@@ -211,19 +217,29 @@ public final class SoundFontAudioUnit: AUAudioUnit, @unchecked Sendable {
       if param.address >= EffectsParameter.baseAddress {
         self?.setEffectsValue(address: param.address, value: value)
       } else {
-        engineObserver(param, value)
+        engineObserver?(param, value)
       }
     }
-    tree.implementorValueProvider = { [weak self] param in
-      if param.address >= EffectsParameter.baseAddress {
-        return self?.effectsValue(address: param.address) ?? param.value
+    // Only install a provider if the engine had one; otherwise AudioToolbox serves cached
+    // values itself. Never return `param.value` from inside a provider: that recurses.
+    if let engineProvider {
+      tree.implementorValueProvider = { [weak self] param in
+        if param.address >= EffectsParameter.baseAddress {
+          return self?.effectsValue(address: param.address) ?? 0
+        }
+        return engineProvider(param)
       }
-      return engineProvider(param)
     }
     tree.implementorStringFromValueCallback = { param, valuePtr in
-      if param.address < EffectsParameter.baseAddress { return engineString(param, valuePtr) }
       let v = valuePtr?.pointee ?? param.value
-      return String(format: "%.2f", v)
+      if param.address < EffectsParameter.baseAddress, let engineString {
+        return engineString(param, valuePtr)
+      }
+      switch param.unit {
+      case .hertz: return String(format: "%.2f Hz", v)
+      case .milliseconds: return String(format: "%.1f ms", v)
+      default: return String(format: "%.2f", v)
+      }
     }
     return tree
   }
