@@ -16,7 +16,12 @@ struct SoundFontPlayerApp: App {
           ProgressView("Starting audio…")
         }
       }
-      .task { await host.start() }
+      .task {
+        #if DEBUG
+        if ExtensionSelfTest.isRequested { await ExtensionSelfTest.run(); return }
+        #endif
+        await host.start()
+      }
     }
   }
 }

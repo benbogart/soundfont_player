@@ -73,6 +73,20 @@ targets:
         APPLICATION_EXTENSION_API_ONLY: YES
         SKIP_INSTALL: YES
 
+  SoundFontPlayerUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: UITests
+    dependencies:
+      - target: SoundFontPlayer
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.benbogart.soundfontplayer.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_VERSION: "5.0"
+        TEST_TARGET_NAME: SoundFontPlayer
+
 schemes:
   SoundFontPlayer:
     build:
@@ -85,3 +99,4 @@ schemes:
       config: Debug
       targets:
         - package: SoundFontKit/SoundFontKitTests
+        - SoundFontPlayerUITests
