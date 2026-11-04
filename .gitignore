@@ -1,0 +1,19 @@
+# Xcode
+*.xcodeproj/
+!*.xcodeproj/project.pbxproj
+*.xcworkspace/
+xcuserdata/
+DerivedData/
+build/
+.build/
+*.xcuserstate
+*.moved-aside
+.swiftpm/
+
+# SoundFont binaries never belong in the repo
+*.sf2
+*.sf3
+*.SF2
+
+# macOS
+.DS_Store

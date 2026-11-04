@@ -1,0 +1,41 @@
+// Shared build configuration for the app and the AUv3 extension.
+// Everything a fork would want to rename lives here.
+
+// ---- Signing ---------------------------------------------------------------
+// Leave empty until an Apple Developer account exists. Simulator builds do not
+// need it. For device builds, put your Team ID here (Xcode > Settings >
+// Accounts shows it) or let Xcode fill it in when you pick a team.
+DEVELOPMENT_TEAM =
+CODE_SIGN_STYLE = Automatic
+
+// ---- Identity --------------------------------------------------------------
+APP_BUNDLE_IDENTIFIER_PREFIX = com.benbogart
+AU_BASE_NAME = SoundFontPlayer
+HOST_PRODUCT_BUNDLE_IDENTIFIER = $(APP_BUNDLE_IDENTIFIER_PREFIX).soundfontplayer
+AU_PRODUCT_BUNDLE_IDENTIFIER = $(HOST_PRODUCT_BUNDLE_IDENTIFIER).au
+
+// App Group shared by the app and the extension so they see the same fonts.
+// Only takes effect once the entitlement is added (needs a paid team).
+APP_GROUP_IDENTIFIER = group.$(HOST_PRODUCT_BUNDLE_IDENTIFIER)
+
+// ---- Audio Unit component description --------------------------------------
+// type aumu = music device (instrument). Manufacturer must contain at least one
+// uppercase letter (all-lowercase codes are reserved by Apple). Subtype must be
+// unique among this manufacturer's components.
+AU_COMPONENT_TYPE = aumu
+AU_COMPONENT_SUBTYPE = SFPl
+AU_COMPONENT_MANUFACTURER = BenB
+// Shown by hosts as "<Manufacturer>: <Name>". The colon+space is required.
+AU_COMPONENT_NAME = BenB: SoundFont Player
+AU_COMPONENT_DESCRIPTION = Open-source SoundFont (SF2) instrument
+// Integer version used by hosts to detect updates. Bump when the AU changes.
+AU_COMPONENT_VERSION = 1
+
+// ---- Engine ----------------------------------------------------------------
+// Max simultaneous voices SF2Lib allocates. Each voice costs CPU per render.
+SF2_VOICE_COUNT = 64
+
+// ---- Versions --------------------------------------------------------------
+MARKETING_VERSION = 0.1.0
+CURRENT_PROJECT_VERSION = 1
+IPHONEOS_DEPLOYMENT_TARGET = 17.0

@@ -1,0 +1,87 @@
+# XcodeGen spec. Regenerate the Xcode project with `make project` (or `xcodegen`).
+# The .xcodeproj is a build artifact and is not committed.
+name: SoundFontPlayer
+
+options:
+  bundleIdPrefix: com.benbogart
+  deploymentTarget:
+    iOS: "17.0"
+  createIntermediateGroups: true
+  generateEmptyDirectories: true
+  xcodeVersion: "27.0"
+
+configs:
+  Debug: debug
+  Release: release
+
+configFiles:
+  Debug: Config/Shared.xcconfig
+  Release: Config/Shared.xcconfig
+
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    # SF2Lib is C++ exposed to Swift through C++ interop. Every target that
+    # links SoundFontKit must compile Swift in this mode.
+    SWIFT_OBJC_INTEROP_MODE: objcxx
+    CLANG_CXX_LANGUAGE_STANDARD: c++23
+    TARGETED_DEVICE_FAMILY: "1,2"
+    SUPPORTS_MACCATALYST: NO
+    ENABLE_USER_SCRIPT_SANDBOXING: YES
+    GENERATE_INFOPLIST_FILE: NO
+    SWIFT_STRICT_CONCURRENCY: minimal
+    SWIFT_EMIT_LOC_STRINGS: YES
+
+packages:
+  SoundFontKit:
+    path: Packages/SoundFontKit
+
+targets:
+  SoundFontPlayer:
+    type: application
+    platform: iOS
+    sources:
+      - path: App
+        excludes: ["Info.plist", "*.entitlements"]
+    dependencies:
+      - target: SoundFontPlayerAU
+        embed: true
+      - package: SoundFontKit
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(HOST_PRODUCT_BUNDLE_IDENTIFIER)
+        PRODUCT_NAME: SoundFont Player
+        INFOPLIST_FILE: App/Info.plist
+        CODE_SIGN_ENTITLEMENTS: App/SoundFontPlayer.entitlements
+        ASSETCATALOG_COMPILER_GENERATE_ASSET_SYMBOLS: NO
+        INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad: UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight
+
+  SoundFontPlayerAU:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: AU
+        excludes: ["Info.plist", "*.entitlements"]
+    dependencies:
+      - package: SoundFontKit
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(AU_PRODUCT_BUNDLE_IDENTIFIER)
+        PRODUCT_NAME: SoundFontPlayerAU
+        INFOPLIST_FILE: AU/Info.plist
+        CODE_SIGN_ENTITLEMENTS: AU/SoundFontPlayerAU.entitlements
+        APPLICATION_EXTENSION_API_ONLY: YES
+        SKIP_INSTALL: YES
+
+schemes:
+  SoundFontPlayer:
+    build:
+      targets:
+        SoundFontPlayer: all
+        SoundFontPlayerAU: all
+    run:
+      config: Debug
+    test:
+      config: Debug
+      targets:
+        - package: SoundFontKit/SoundFontKitTests
