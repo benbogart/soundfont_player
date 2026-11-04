@@ -4,7 +4,15 @@ A free, open-source SoundFont 2 (`.sf2`) player for iPad, packaged as an AUv3 in
 
 ## Status
 
-Early but working on the iOS Simulator (2026-11-03): the app launches, lists imported fonts and their presets, auto-selects the first preset, and the audio unit renders audio (verified by an offline render test, not by ear). All 7 unit tests pass. It has **not yet been run on a physical iPad or inside GarageBand**, so everything about host behavior is unverified. Known simulator-only noise: if the Mac's default output device keeps switching (for example AirPods flapping), the simulator audio engine rebuilds every few seconds; that is the Mac, not the app.
+**Works inside GarageBand on a real iPad** (verified 2026-11-04 on a 2017 12.9-inch iPad Pro, iPadOS 17.7, free developer account):
+
+- GarageBand lists "SoundFont Player" under External > Audio Unit Extensions and loads it.
+- The plugin UI renders in GarageBand's instrument area; an .sf2 imported inside the plugin plays from GarageBand's keyboard.
+- Closing and reopening the song restores the font and preset.
+
+Still true: fonts imported in the app are **not** visible to the plugin, because App Groups need a paid developer account. Import inside the plugin for now (Browse > On My iPad > SoundFont Player shows the app's fonts). The voice counter in the header is unlabelled. No app icon yet.
+
+Simulator notes: `--self-test-extension` launches the app in a mode that lists, instantiates (out-of-process) and renders through the extension, printing `SELFTEST:` lines. If the Mac's default output device keeps switching (AirPods flapping), the simulator audio engine rebuilds every few seconds; that is the Mac, not the app. The extension only registered with the iPad after GarageBand had been opened once.
 
 ## Why this exists
 
