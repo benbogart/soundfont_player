@@ -15,19 +15,64 @@ public final class SoundFontLibrary: @unchecked Sendable {
 
   private let log = Logger(subsystem: "com.benbogart.soundfontplayer", category: "Library")
 
-  public init(appGroupIdentifier: String?) {
+  /// This process's Documents folder. When the library is shared, any .sf2 found here is
+  /// moved into the shared container on init and on every scan (see `adoptLocalFonts`).
+  private let localDocuments: URL
+
+  public convenience init(appGroupIdentifier: String?) {
     let fm = FileManager.default
+    let documents = fm.urls(for: .documentDirectory, in: .userDomainMask)[0]
     if let group = appGroupIdentifier,
        let container = fm.containerURL(forSecurityApplicationGroupIdentifier: group),
        Self.isWritable(container, fm) {
-      directory = container.appendingPathComponent("SoundFonts", isDirectory: true)
-      isShared = true
+      self.init(directory: container.appendingPathComponent("SoundFonts", isDirectory: true),
+                isShared: true, localDocuments: documents)
     } else {
-      directory = fm.urls(for: .documentDirectory, in: .userDomainMask)[0]
-      isShared = false
+      self.init(directory: documents, isShared: false, localDocuments: documents)
     }
-    try? fm.createDirectory(at: directory, withIntermediateDirectories: true)
+  }
+
+  init(directory: URL, isShared: Bool, localDocuments: URL) {
+    self.directory = directory
+    self.isShared = isShared
+    self.localDocuments = localDocuments
+    try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     log.info("library at \(self.directory.path, privacy: .public) shared=\(self.isShared)")
+    adoptLocalFonts()
+  }
+
+  /// Move .sf2 files from this process's Documents into the shared library. Covers fonts
+  /// imported before App Groups were enabled (app and extension each had their own copy)
+  /// and files the user drops into Files > SoundFont Player. Identical files are dropped,
+  /// name clashes get a numeric suffix. No-op when the library is not shared.
+  @discardableResult
+  func adoptLocalFonts() -> [URL] {
+    guard isShared, localDocuments != directory else { return [] }
+    let fm = FileManager.default
+    let candidates = (try? fm.contentsOfDirectory(at: localDocuments, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])) ?? []
+    var moved: [URL] = []
+    for source in candidates where source.pathExtension.lowercased() == "sf2" {
+      var destination = directory.appendingPathComponent(source.lastPathComponent)
+      let base = destination.deletingPathExtension().lastPathComponent
+      var attempt = 1
+      while fm.fileExists(atPath: destination.path) {
+        if fm.contentsEqual(atPath: source.path, andPath: destination.path) {
+          try? fm.removeItem(at: source)
+          break
+        }
+        attempt += 1
+        destination = directory.appendingPathComponent("\(base) \(attempt).sf2")
+      }
+      guard fm.fileExists(atPath: source.path) else { continue }
+      do {
+        try fm.moveItem(at: source, to: destination)
+        moved.append(destination)
+        log.info("adopted \(source.lastPathComponent, privacy: .public) into the shared library")
+      } catch {
+        log.error("could not adopt \(source.lastPathComponent, privacy: .public): \(error.localizedDescription, privacy: .public)")
+      }
+    }
+    return moved
   }
 
   public convenience init(configuration: AudioUnitConfiguration = .shared) {
@@ -49,6 +94,7 @@ public final class SoundFontLibrary: @unchecked Sendable {
 
   /// Every parseable .sf2 in the library, sorted by display name.
   public func scan() -> [SoundFontFile] {
+    adoptLocalFonts()
     let fm = FileManager.default
     let urls = (try? fm.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.fileSizeKey], options: [.skipsHiddenFiles])) ?? []
     var fonts: [SoundFontFile] = []
