@@ -14,10 +14,17 @@ let package = Package(
     .package(url: "https://github.com/bradhowes/SF2Lib", exact: "8.14.5")
   ],
   targets: [
+    // Plain C++ chorus + reverb kernel for the engine's send buses (MIT).
+    .target(
+      name: "SoundFontDSP",
+      path: "Sources/SoundFontDSP",
+      cxxSettings: [.unsafeFlags(["-O3"], .when(configuration: .release))]
+    ),
     .target(
       name: "SoundFontKit",
       dependencies: [
-        .product(name: "Engine", package: "SF2Lib")
+        .product(name: "Engine", package: "SF2Lib"),
+        "SoundFontDSP"
       ],
       swiftSettings: [
         .interoperabilityMode(.Cxx),
@@ -30,7 +37,7 @@ let package = Package(
     ),
     .testTarget(
       name: "SoundFontKitTests",
-      dependencies: ["SoundFontKit"],
+      dependencies: ["SoundFontKit", "SoundFontDSP"],
       swiftSettings: [
         .interoperabilityMode(.Cxx),
         .swiftLanguageMode(.v5)

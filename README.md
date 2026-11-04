@@ -114,6 +114,7 @@ App/
   SoundFontPlayerApp.swift   SwiftUI entry point
   AudioHost.swift            Registers and instantiates the AU in an AVAudioEngine
   Info.plist                 Files-app sharing, .sf2 UTI, background audio
+  Assets.xcassets/           App icon (AppIcon.appiconset)
   SoundFontPlayer.entitlements   App Groups key (commented out)
 AU/
   AudioUnitViewController.swift  AUAudioUnitFactory + hosts PlayerView
@@ -147,10 +148,11 @@ Steps only the project owner can do:
 
 ## Roadmap
 
-- Run on device and inside GarageBand
-- Reverb and chorus on the send busses
-- Restore engine parameters in `fullState`
-- App Groups shared library
+- ~~Run on device and inside GarageBand~~ (done 2026-11-04)
+- ~~Reverb and chorus on the send busses~~ (done: Freeverb + chorus in `SoundFontDSP`; the Mix sliders also send CC91/CC93 so presets with zero send still get effects)
+- ~~Restore engine parameters in `fullState`~~ (done)
+- App Groups shared library (needs the paid developer program)
+- Real app icon (placeholder in `App/Assets.xcassets`)
 - Memory-mapped sample loading for big fonts
 - MIDI controller input in the standalone app
 - Bank/program change via MIDI from the host
@@ -163,3 +165,10 @@ Steps only the project owner can do:
 ## License
 
 MIT. See [LICENSE](LICENSE). Copyright (c) 2026 Ben Bogart.
+
+## Replacing the app icon
+
+Drop a single 1024x1024 PNG with no alpha channel at
+`App/Assets.xcassets/AppIcon.appiconset/AppIcon.png` (same filename), then rebuild.
+Xcode derives all other sizes. The AUv3 extension uses the containing app's icon, so
+GarageBand picks it up automatically.

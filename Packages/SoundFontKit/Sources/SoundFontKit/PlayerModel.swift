@@ -1,3 +1,4 @@
+import AudioToolbox
 import Combine
 import Foundation
 import os
@@ -15,6 +16,10 @@ public final class PlayerModel: ObservableObject {
   /// Set when the host restored a font that is not in this library.
   @Published public private(set) var missingSelection: FontSelection?
   @Published public private(set) var activeVoices: Int = 0
+
+  /// Effect settings, kept in sync with the parameter tree (including host automation).
+  @Published public private(set) var effects = EffectsSettings()
+  private var observerToken: AUParameterObserverToken?
 
   private var voiceTimer: AnyCancellable?
   private let log = Logger(subsystem: "com.benbogart.soundfontplayer", category: "PlayerModel")
@@ -35,12 +40,36 @@ public final class PlayerModel: ObservableObject {
       Task { @MainActor in self?.missingSelection = missing }
     }
 
+    if let tree = audioUnit.parameterTree {
+      readEffects()
+      observerToken = tree.token(byAddingParameterObserver: { [weak self] address, _ in
+        guard address >= EffectsParameter.baseAddress else { return }
+        DispatchQueue.main.async { self?.readEffects() }
+      })
+    }
+
     refresh()
     voiceTimer = Timer.publish(every: 0.25, on: .main, in: .common).autoconnect().sink { [weak self] _ in
       guard let self else { return }
       let count = self.audioUnit.activeVoiceCount
       if count != self.activeVoices { self.activeVoices = count }
     }
+  }
+
+  private func readEffects() {
+    guard let tree = audioUnit.parameterTree else { return }
+    var s = EffectsSettings()
+    for p in EffectsParameter.allCases {
+      if let v = tree.parameter(withAddress: p.address)?.value { s[p] = v }
+    }
+    if s != effects { effects = s }
+  }
+
+  /// Set an effect parameter through the tree (so host and saved state see it).
+  public func set(_ parameter: EffectsParameter, to value: Float) {
+    guard let param = audioUnit.parameterTree?.parameter(withAddress: parameter.address) else { return }
+    param.setValue(value, originator: observerToken)
+    effects[parameter] = param.value
   }
 
   public var selectedFont: SoundFontFile? {

@@ -35,7 +35,7 @@ public final class AudioUnitViewController: AUViewController, AUAudioUnitFactory
   private func installViewIfReady() {
     guard isViewLoaded, let audioUnit, hosting == nil else { return }
     let model = PlayerModel(audioUnit: audioUnit)
-    let host = UIHostingController(rootView: PlayerView(model: model))
+    let host = UIHostingController(rootView: PlayerView(model: model, showsKeyboardInitially: false))
     addChild(host)
     host.view.translatesAutoresizingMaskIntoConstraints = false
     view.addSubview(host.view)

@@ -6,9 +6,14 @@ import UniformTypeIdentifiers
 public struct PlayerView: View {
   @ObservedObject var model: PlayerModel
   @State private var showingImporter = false
-  @State private var showKeyboard = true
+  @State private var showKeyboard: Bool
+  @State private var showingFX = false
 
-  public init(model: PlayerModel) { self.model = model }
+  /// `showsKeyboardInitially`: pass false when hosted (GarageBand shows its own keyboard).
+  public init(model: PlayerModel, showsKeyboardInitially: Bool = true) {
+    self.model = model
+    _showKeyboard = State(initialValue: showsKeyboardInitially)
+  }
 
   public var body: some View {
     VStack(spacing: 0) {
@@ -52,14 +57,25 @@ public struct PlayerView: View {
         }
       }
       Spacer()
-      Text("\(model.activeVoices)")
-        .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-        .accessibilityLabel("Active voices")
-        .accessibilityValue("\(model.activeVoices)")
-        .accessibilityIdentifier("voiceCount")
+      VStack(spacing: 0) {
+        Text("\(model.activeVoices)")
+          .font(.callout.monospacedDigit().weight(.semibold))
+          .accessibilityLabel("Active voices")
+          .accessibilityValue("\(model.activeVoices)")
+          .accessibilityIdentifier("voiceCount")
+        Text("voices").font(.caption2).foregroundStyle(.secondary)
+          .accessibilityHidden(true)
+      }
+      .padding(.horizontal, 8).padding(.vertical, 2)
+      .background(.quaternary, in: RoundedRectangle(cornerRadius: 8))
       Button { showKeyboard.toggle() } label: {
         Image(systemName: "pianokeys").symbolVariant(showKeyboard ? .fill : .none)
       }
+      Button { showingFX.toggle() } label: { Label("FX", systemImage: "slider.horizontal.3") }
+        .accessibilityIdentifier("fxButton")
+        .popover(isPresented: $showingFX) {
+          EffectsView(model: model).presentationCompactAdaptation(.popover)
+        }
       Button { showingImporter = true } label: { Label("Import", systemImage: "plus") }
     }
     .padding(.horizontal, 12).padding(.vertical, 8)

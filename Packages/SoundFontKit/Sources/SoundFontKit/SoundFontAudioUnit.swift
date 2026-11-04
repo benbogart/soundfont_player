@@ -3,6 +3,7 @@ import AudioToolbox
 import CoreAudioKit
 import Engine
 import Foundation
+import SoundFontDSP
 import os
 
 /// The AUv3 instrument. One stereo output bus, rendered by SF2Lib.
@@ -39,7 +40,22 @@ public final class SoundFontAudioUnit: AUAudioUnit, @unchecked Sendable {
   private var chorusSendBuffer: AVAudioPCMBuffer?
   private var reverbSendBuffer: AVAudioPCMBuffer?
 
+  /// Chorus + reverb kernel applied to the engine's send busses. One instance, never copied;
+  /// the render block reaches it through an unowned reference to this unit.
+  private var effects = SoundFontDSP.SendEffects()
+  private var effectsValues = EffectsSettings()
+  /// Exposed for tests: the values the effects kernel was last given.
+  var currentEffectsSettings: EffectsSettings { effectsValues }
+
   private var shortName: String = "SF2"
+
+  /// Parameter values captured right after the tree is created, before any host change.
+  /// AUParameter has no default property, so this snapshot is what "default" means.
+  private var parameterDefaults: [AUParameterAddress: AUValue] = [:]
+
+  /// fullState key holding `[String: NSNumber]` (address as decimal string -> value).
+  /// Only parameters whose value differs from the default are stored, to keep state small.
+  static let parametersStateKey = "com.benbogart.sfp.parameters"
   private let log = Logger(subsystem: "com.benbogart.soundfontplayer", category: "AudioUnit")
 
   // MARK: Lifecycle
@@ -70,7 +86,8 @@ public final class SoundFontAudioUnit: AUAudioUnit, @unchecked Sendable {
 
     try super.init(componentDescription: componentDescription, options: options)
 
-    parameterTree = engine.getParameterTree()
+    parameterTree = makeCombinedTree()
+    for p in parameterTree?.allParameters ?? [] { parameterDefaults[p.address] = p.value }
     maximumFramesToRender = 4096
     log.info("init \(componentDescription.componentSubType.fourCharString, privacy: .public) voices=\(configuration.voiceCount)")
   }
@@ -99,6 +116,9 @@ public final class SoundFontAudioUnit: AUAudioUnit, @unchecked Sendable {
     guard engine.setRenderingFormat(3, format, maximumFramesToRender) else {
       throw NSError(domain: NSOSStatusErrorDomain, code: Int(kAudioUnitErr_FormatNotSupported))
     }
+    effects.setup(format.sampleRate, Int32(maximumFramesToRender))
+    effects.reset()
+    pushEffectsValues()
     chorusSendBuffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: maximumFramesToRender)
     reverbSendBuffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: maximumFramesToRender)
     guard chorusSendBuffer != nil, reverbSendBuffer != nil else {
@@ -106,6 +126,8 @@ public final class SoundFontAudioUnit: AUAudioUnit, @unchecked Sendable {
     }
 
     try super.allocateRenderResources()
+    // Now that the MIDI scheduling block exists, open the SF2 send levels to match the mixes.
+    sendEffectSendControllers(force: true)
 
     // A selection restored by the host before the render thread existed was loaded
     // directly; nothing to do. One set while rendering was sent as SysEx. Either way
@@ -118,6 +140,11 @@ public final class SoundFontAudioUnit: AUAudioUnit, @unchecked Sendable {
     reverbSendBuffer = nil
   }
 
+  public override func reset() {
+    super.reset()
+    effects.reset()
+  }
+
   public override var internalRenderBlock: AUInternalRenderBlock {
     // The wrapper asserts its engine pointer is non-null, so the block is never nil in practice.
     let render = engine.getRenderBlock()!
@@ -125,21 +152,133 @@ public final class SoundFontAudioUnit: AUAudioUnit, @unchecked Sendable {
     let chorus = chorusSendBuffer?.mutableAudioBufferList
     let reverb = reverbSendBuffer?.mutableAudioBufferList
     let bytesPerFrame = UInt32(MemoryLayout<Float>.size)
+    // No retain/release on the render thread; the host keeps the unit alive while rendering.
+    unowned(unsafe) let unit = self
 
     return { actionFlags, timestamp, frameCount, outputBusNumber, outputData, realtimeEventListHead, pullInputBlock in
       if let chorus, let reverb {
         // Order matters: the engine writes send samples into whatever buffers busses 1 and 2
         // were most recently pointed at, during the bus-0 render.
         let byteCount = frameCount * bytesPerFrame
-        for list in [chorus, reverb] {
-          let buffers = UnsafeMutableAudioBufferListPointer(list)
-          for i in 0..<buffers.count { buffers[i].mDataByteSize = byteCount }
-        }
+        let chorusBuffers = UnsafeMutableAudioBufferListPointer(chorus)
+        for i in 0..<chorusBuffers.count { chorusBuffers[i].mDataByteSize = byteCount }
+        let reverbBuffers = UnsafeMutableAudioBufferListPointer(reverb)
+        for i in 0..<reverbBuffers.count { reverbBuffers[i].mDataByteSize = byteCount }
         _ = render(actionFlags, timestamp, frameCount, 1, chorus, nil, nil)
         _ = render(actionFlags, timestamp, frameCount, 2, reverb, nil, nil)
+        let status = render(actionFlags, timestamp, frameCount, 0, outputData, realtimeEventListHead, nil)
+        // The send busses are only valid after the bus-0 render, so effects run last and
+        // add their wet signal into the dry output.
+        if status == noErr, chorusBuffers.count == 2, reverbBuffers.count == 2 {
+          let out = UnsafeMutableAudioBufferListPointer(outputData)
+          if out.count == 2,
+             let cl = chorusBuffers[0].mData, let cr = chorusBuffers[1].mData,
+             let rl = reverbBuffers[0].mData, let rr = reverbBuffers[1].mData,
+             let ol = out[0].mData, let or = out[1].mData {
+            unit.effects.process(UnsafePointer(cl.assumingMemoryBound(to: Float.self)),
+                                 UnsafePointer(cr.assumingMemoryBound(to: Float.self)),
+                                 UnsafePointer(rl.assumingMemoryBound(to: Float.self)),
+                                 UnsafePointer(rr.assumingMemoryBound(to: Float.self)),
+                                 ol.assumingMemoryBound(to: Float.self),
+                                 or.assumingMemoryBound(to: Float.self),
+                                 Int32(frameCount))
+          }
+        }
+        return status
       }
       return render(actionFlags, timestamp, frameCount, 0, outputData, realtimeEventListHead, nil)
     }
+  }
+
+  // MARK: Effects parameters
+
+  /// Combined tree: the engine's parameters (re-parented as is) plus an
+  /// "Effects" group (addresses >= 2000) driving `effects`.
+  private func makeCombinedTree() -> AUParameterTree {
+    let engineTree = engine.getParameterTree()!
+    let engineObserver = engineTree.implementorValueObserver
+    let engineProvider = engineTree.implementorValueProvider
+    let engineString = engineTree.implementorStringFromValueCallback
+
+    let effectGroup = AUParameterTree.createGroup(
+      withIdentifier: "effects", name: "Effects",
+      children: EffectsParameter.allCases.map { $0.makeParameter() })
+    // The engine's own parameters occupy addresses 0..~1011, so effects start at 2000.
+    // Engine nodes are re-parented as is; the engine's callbacks are captured above and forwarded.
+    let tree = AUParameterTree.createTree(withChildren: engineTree.children + [effectGroup])
+
+    tree.implementorValueObserver = { [weak self] param, value in
+      if param.address >= EffectsParameter.baseAddress {
+        self?.setEffectsValue(address: param.address, value: value)
+      } else {
+        engineObserver(param, value)
+      }
+    }
+    tree.implementorValueProvider = { [weak self] param in
+      if param.address >= EffectsParameter.baseAddress {
+        return self?.effectsValue(address: param.address) ?? param.value
+      }
+      return engineProvider(param)
+    }
+    tree.implementorStringFromValueCallback = { param, valuePtr in
+      if param.address < EffectsParameter.baseAddress { return engineString(param, valuePtr) }
+      let v = valuePtr?.pointee ?? param.value
+      return String(format: "%.2f", v)
+    }
+    return tree
+  }
+
+  private func setEffectsValue(address: AUParameterAddress, value: AUValue) {
+    guard let p = EffectsParameter(rawValue: address) else { return }
+    switch p {
+    case .reverbMix: effectsValues.reverbMix = value; sendEffectSendControllers(force: false)
+    case .reverbRoomSize: effectsValues.reverbRoomSize = value
+    case .reverbDamping: effectsValues.reverbDamping = value
+    case .chorusMix: effectsValues.chorusMix = value; sendEffectSendControllers(force: false)
+    case .chorusRate: effectsValues.chorusRate = value
+    case .chorusDepth: effectsValues.chorusDepth = value
+    }
+    pushEffectsValues()
+  }
+
+  private func effectsValue(address: AUParameterAddress) -> AUValue {
+    guard let p = EffectsParameter(rawValue: address) else { return 0 }
+    switch p {
+    case .reverbMix: return effectsValues.reverbMix
+    case .reverbRoomSize: return effectsValues.reverbRoomSize
+    case .reverbDamping: return effectsValues.reverbDamping
+    case .chorusMix: return effectsValues.chorusMix
+    case .chorusRate: return effectsValues.chorusRate
+    case .chorusDepth: return effectsValues.chorusDepth
+    }
+  }
+
+  /// Last CC91/CC93 values sent (-1 = never). The SF2 default modulators map CC91 to
+  /// reverbEffectSend and CC93 to chorusEffectSend, so the mixes also open the per-preset sends,
+  /// which most fonts leave at 0. Sent only when a mix changes or on (re)allocation, never
+  /// continuously, so a host's own CC91/93 is not fought. SF2Lib keeps one channel state that
+  /// survives preset loads (only CC121/SysEx reset clears it), so no resend after a load.
+  private var sentReverbCC = -1
+  private var sentChorusCC = -1
+
+  private func sendEffectSendControllers(force: Bool) {
+    guard renderResourcesAllocated else { return }
+    let reverb = Int(max(0, min(1, effectsValues.reverbMix)) * 127)
+    let chorus = Int(max(0, min(1, effectsValues.chorusMix)) * 127)
+    if force || reverb != sentReverbCC {
+      for ch in 0..<16 { sendMIDI([0xB0 | UInt8(ch), 91, UInt8(reverb)]) }
+      sentReverbCC = reverb
+    }
+    if force || chorus != sentChorusCC {
+      for ch in 0..<16 { sendMIDI([0xB0 | UInt8(ch), 93, UInt8(chorus)]) }
+      sentChorusCC = chorus
+    }
+  }
+
+  private func pushEffectsValues() {
+    let v = effectsValues
+    effects.setReverb(v.reverbRoomSize, v.reverbDamping, 1.0, v.reverbMix)
+    effects.setChorus(v.chorusRate, v.chorusDepth, v.chorusMix)
   }
 
   // MARK: Control
@@ -225,15 +364,32 @@ public final class SoundFontAudioUnit: AUAudioUnit, @unchecked Sendable {
     get {
       var state = super.fullState ?? [:]
       selection?.write(into: &state)
+      var changed: [String: NSNumber] = [:]
+      for p in parameterTree?.allParameters ?? [] where p.value != parameterDefaults[p.address] {
+        changed[String(p.address)] = NSNumber(value: p.value)
+      }
+      if !changed.isEmpty { state[Self.parametersStateKey] = changed }
       return state
     }
     set {
       guard let newValue else { return }
       // Deliberately not forwarding to super: AUAudioUnit's setter rejects dictionaries
       // it did not produce and raises an Objective-C exception, which Swift cannot catch.
-      // The engine's parameter values are therefore not restored yet; the font and preset are.
-      guard let restored = FontSelection(fullState: newValue), restored != selection else { return }
-      restore(restored)
+      // Font/preset and our parameters key are restored by hand instead.
+      if let restored = FontSelection(fullState: newValue), restored != selection {
+        restore(restored)
+      }
+      // After the load is requested, since loading a preset may reset generator state.
+      applyParameters(from: newValue)
+    }
+  }
+
+  private func applyParameters(from state: [String: Any]) {
+    guard let saved = state[Self.parametersStateKey] as? [String: Any], let tree = parameterTree else { return }
+    for (key, raw) in saved {
+      guard let address = AUParameterAddress(key), let number = raw as? NSNumber,
+            let param = tree.parameter(withAddress: address) else { continue }
+      param.value = number.floatValue
     }
   }
 
