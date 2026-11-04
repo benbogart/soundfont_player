@@ -5,7 +5,7 @@
 // Leave empty until an Apple Developer account exists. Simulator builds do not
 // need it. For device builds, put your Team ID here (Xcode > Settings >
 // Accounts shows it) or let Xcode fill it in when you pick a team.
-DEVELOPMENT_TEAM =
+DEVELOPMENT_TEAM = 33Y29H3399
 CODE_SIGN_STYLE = Automatic
 
 // ---- Identity --------------------------------------------------------------
