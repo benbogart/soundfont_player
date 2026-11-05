@@ -10,6 +10,13 @@ final class AudioHost: ObservableObject {
   @Published private(set) var model: PlayerModel?
   @Published private(set) var startupError: String?
 
+  /// Files opened before the model exists (cold launch via Open in). Drained once it does.
+  private var pendingImports: [URL] = []
+
+  func receive(_ urls: [URL]) {
+    if let model { model.handleIncoming(urls) } else { pendingImports.append(contentsOf: urls) }
+  }
+
   private let engine = AVAudioEngine()
   private var instrument: AVAudioUnit?
   private let log = Logger(subsystem: "com.benbogart.soundfontplayer", category: "AudioHost")
@@ -43,7 +50,12 @@ final class AudioHost: ObservableObject {
         Task { @MainActor in self?.restartEngine() }
       }
 
-      model = PlayerModel(audioUnit: au)
+      let newModel = PlayerModel(audioUnit: au)
+      model = newModel
+      if !pendingImports.isEmpty {
+        newModel.handleIncoming(pendingImports)
+        pendingImports.removeAll()
+      }
       log.info("audio running at \(session.sampleRate) Hz")
     } catch {
       startupError = error.localizedDescription

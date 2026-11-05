@@ -36,6 +36,12 @@ public struct PlayerView: View {
     .fileImporter(isPresented: $showingImporter, allowedContentTypes: [.soundFont2, .data], allowsMultipleSelection: true) { result in
       if case .success(let urls) = result { model.importFonts(from: urls) }
     }
+    .dropDestination(for: URL.self) { urls, _ in
+      let sf2 = urls.filter { $0.pathExtension.lowercased() == "sf2" }
+      guard !sf2.isEmpty else { return false }
+      model.handleIncoming(sf2)
+      return true
+    }
     .alert("Something went wrong", isPresented: Binding(get: { model.errorMessage != nil }, set: { if !$0 { model.errorMessage = nil } })) {
       Button("OK", role: .cancel) {}
     } message: {

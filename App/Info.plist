@@ -80,11 +80,11 @@
 	<array>
 		<dict>
 			<key>CFBundleTypeName</key>
-			<string>SoundFont</string>
+			<string>SoundFont 2</string>
 			<key>CFBundleTypeRole</key>
 			<string>Viewer</string>
 			<key>LSHandlerRank</key>
-			<string>Alternate</string>
+			<string>Owner</string>
 			<key>LSItemContentTypes</key>
 			<array>
 				<string>com.benbogart.soundfontplayer.sf2</string>
@@ -97,10 +97,11 @@
 			<key>UTTypeIdentifier</key>
 			<string>com.benbogart.soundfontplayer.sf2</string>
 			<key>UTTypeDescription</key>
-			<string>SoundFont 2 file</string>
+			<string>SoundFont 2 bank</string>
 			<key>UTTypeConformsTo</key>
 			<array>
 				<string>public.data</string>
+				<string>public.item</string>
 				<string>public.audio</string>
 			</array>
 			<key>UTTypeTagSpecification</key>

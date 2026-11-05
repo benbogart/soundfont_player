@@ -131,6 +131,28 @@ public final class PlayerModel: ObservableObject {
     else if let imported { selectedFontID = imported.id }
   }
 
+  /// Handle files delivered by the system (Open in, share sheet, AirDrop, drag and drop):
+  /// import each into the library, select the last one's first preset, and remove the
+  /// copy iOS left in Documents/Inbox.
+  public func handleIncoming(_ urls: [URL]) {
+    var lastImported: SoundFontFile?
+    var failure: String?
+    for url in urls {
+      do {
+        lastImported = try library.importFont(from: url)
+        if url.path.contains("/Inbox/") { try? FileManager.default.removeItem(at: url) }
+      } catch {
+        failure = error.localizedDescription
+        log.error("incoming import failed: \(error.localizedDescription, privacy: .public)")
+      }
+    }
+    refresh()
+    if let lastImported, let font = fonts.first(where: { $0.fileName == lastImported.fileName }) {
+      select(font: font)  // clears errorMessage on success
+    }
+    if let failure { errorMessage = failure }
+  }
+
   public func delete(font: SoundFontFile) {
     do {
       try library.delete(font)

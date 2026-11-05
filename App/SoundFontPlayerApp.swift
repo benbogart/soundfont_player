@@ -16,9 +16,15 @@ struct SoundFontPlayerApp: App {
           ProgressView("Starting audio…")
         }
       }
+      .onOpenURL { host.receive([$0]) }
       .task {
         #if DEBUG
         if ExtensionSelfTest.isRequested { await ExtensionSelfTest.run(); return }
+        #endif
+        #if DEBUG
+        if let i = CommandLine.arguments.firstIndex(of: "--open-file"), i + 1 < CommandLine.arguments.count {
+          host.receive([URL(fileURLWithPath: CommandLine.arguments[i + 1])])
+        }
         #endif
         await host.start()
       }
