@@ -91,7 +91,7 @@
 			</array>
 		</dict>
 	</array>
-	<key>UTImportedTypeDeclarations</key>
+	<key>UTExportedTypeDeclarations</key>
 	<array>
 		<dict>
 			<key>UTTypeIdentifier</key>
@@ -101,8 +101,6 @@
 			<key>UTTypeConformsTo</key>
 			<array>
 				<string>public.data</string>
-				<string>public.item</string>
-				<string>public.audio</string>
 			</array>
 			<key>UTTypeTagSpecification</key>
 			<dict>
@@ -110,6 +108,12 @@
 				<array>
 					<string>sf2</string>
 					<string>SF2</string>
+				</array>
+				<key>public.mime-type</key>
+				<array>
+					<string>audio/x-soundfont</string>
+					<string>application/x-soundfont</string>
+					<string>audio/sf2</string>
 				</array>
 			</dict>
 		</dict>
