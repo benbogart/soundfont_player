@@ -29,7 +29,7 @@ AU_COMPONENT_MANUFACTURER = BenB
 AU_COMPONENT_NAME = BenB: SoundFont Player
 AU_COMPONENT_DESCRIPTION = Open-source SoundFont (SF2) instrument
 // Integer version used by hosts to detect updates. Bump when the AU changes.
-AU_COMPONENT_VERSION = 1
+AU_COMPONENT_VERSION = 2
 
 // ---- Engine ----------------------------------------------------------------
 // Max simultaneous voices SF2Lib allocates. Each voice costs CPU per render.
@@ -37,5 +37,5 @@ SF2_VOICE_COUNT = 64
 
 // ---- Versions --------------------------------------------------------------
 MARKETING_VERSION = 0.1.0
-CURRENT_PROJECT_VERSION = 2
+CURRENT_PROJECT_VERSION = 3
 IPHONEOS_DEPLOYMENT_TARGET = 17.0

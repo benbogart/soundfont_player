@@ -156,6 +156,7 @@ public final class SoundFontAudioUnit: AUAudioUnit, @unchecked Sendable {
     unowned(unsafe) let unit = self
 
     return { actionFlags, timestamp, frameCount, outputBusNumber, outputData, realtimeEventListHead, pullInputBlock in
+      Self.rescalePitchBends(realtimeEventListHead)
       if let chorus, let reverb {
         // Order matters: the engine writes send samples into whatever buffers busses 1 and 2
         // were most recently pointed at, during the bus-0 render.
@@ -187,6 +188,32 @@ public final class SoundFontAudioUnit: AUAudioUnit, @unchecked Sendable {
         return status
       }
       return render(actionFlags, timestamp, frameCount, 0, outputData, realtimeEventListHead, nil)
+    }
+  }
+
+  /// SF2Lib (through 8.14.5, and main as of 2026-11) keeps the pitch wheel as a 13-bit value,
+  /// 0...8191 with 4096 at rest, but feeds it the raw 14-bit MIDI value (0...16383, 8192 at rest)
+  /// and clamps. So the wheel's upper half all reads as "full up", and the centre message a host
+  /// sends when the wheel is released left every note two semitones sharp until the engine was
+  /// reset. Halving the value in place, before the engine reads the event, restores the mapping.
+  ///
+  /// Runs on the render thread: no allocation, no locks. The list is nominally const, but it is
+  /// AUAudioUnit's own per-cycle copy of the scheduled events and each event is handed to exactly
+  /// one render cycle, so a rewrite is seen once. `testPitchBendIsCentredAt8192` fails if the
+  /// engine is ever fixed upstream, which is the cue to delete this.
+  @inline(__always)
+  static func rescalePitchBends(_ head: UnsafePointer<AURenderEvent>?) {
+    var next = head
+    while let event = next {
+      if event.pointee.head.eventType == .MIDI,
+         event.pointee.MIDI.length == 3,
+         event.pointee.MIDI.data.0 & 0xF0 == 0xE0 {
+        let midi = UnsafeMutablePointer(mutating: event)
+        let bend = (UInt16(midi.pointee.MIDI.data.2 & 0x7F) << 7 | UInt16(midi.pointee.MIDI.data.1 & 0x7F)) >> 1
+        midi.pointee.MIDI.data.1 = UInt8(bend & 0x7F)
+        midi.pointee.MIDI.data.2 = UInt8(bend >> 7)
+      }
+      next = UnsafePointer(event.pointee.head.next)
     }
   }
 

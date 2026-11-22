@@ -84,6 +84,101 @@ final class RenderTests: XCTestCase {
     XCTAssertGreaterThan(unit.activeVoiceCount, 0)
   }
 
+  /// Left channel of A4 from the note-on onwards (~370 ms), after sending `before` ahead of it.
+  private func renderNote(before: [(UInt8, UInt8, UInt8)]) throws -> [Float] {
+    let font = try SoundFontFile.read(url: try testFontURL())
+    let preset = try XCTUnwrap(font.preset(bank: 0, program: 0) ?? font.presets.first)
+    let unit = try makeUnit()
+    let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 44_100, channels: 2))
+    try unit.outputBusses[0].setFormat(format)
+    unit.maximumFramesToRender = 512
+    try unit.load(font: font, preset: preset)
+    try unit.allocateRenderResources()
+    defer { unit.deallocateRenderResources() }
+    // Dry signal only, so the comparison sees the sample playback and nothing else.
+    let tree = try XCTUnwrap(unit.parameterTree)
+    try XCTUnwrap(tree.parameter(withAddress: EffectsParameter.reverbMix.address)).value = 0
+    try XCTUnwrap(tree.parameter(withAddress: EffectsParameter.chorusMix.address)).value = 0
+
+    let render = unit.internalRenderBlock
+    let output = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 512))
+    var timestamp = AudioTimeStamp()
+    timestamp.mFlags = .sampleTimeValid
+    var samples: [Float] = []
+
+    func block(_ midi: (UInt8, UInt8, UInt8)?, keep: Bool) {
+      output.frameLength = 512
+      var flags: UInt32 = 0
+      var status: OSStatus = 0
+      if let midi {
+        var event = AURenderEvent()
+        event.MIDI.next = nil
+        event.MIDI.eventSampleTime = AUEventSampleTime(timestamp.mSampleTime)
+        event.MIDI.eventType = .MIDI
+        event.MIDI.length = 3
+        event.MIDI.cable = 0
+        event.MIDI.data = midi
+        status = withUnsafePointer(to: &event) { render(&flags, &timestamp, 512, 0, output.mutableAudioBufferList, $0, nil) }
+      } else {
+        status = render(&flags, &timestamp, 512, 0, output.mutableAudioBufferList, nil, nil)
+      }
+      XCTAssertEqual(status, noErr)
+      timestamp.mSampleTime += 512
+      if keep { samples.append(contentsOf: UnsafeBufferPointer(start: output.floatChannelData![0], count: 512)) }
+    }
+    block(nil, keep: false)
+    for midi in before { block(midi, keep: false) }
+    block((0x90, 69, 100), keep: true)
+    for _ in 0..<31 { block(nil, keep: true) }
+    return samples
+  }
+
+  /// How far `bent` is transposed from `reference`, in cents. A sample player transposes by
+  /// reading the same sample faster or slower, so bent[n] ~ reference[ratio * n]; this finds the
+  /// ratio that lines the two renders up best. Far more robust than a pitch detector on breathy
+  /// or noisy instruments.
+  private func transposition(of bent: [Float], from reference: [Float]) -> (cents: Double, match: Double) {
+    var best = (cents: 0.0, match: -Double.infinity)
+    for step in -700...700 {
+      let cents = Double(step)
+      let ratio = pow(2, cents / 1200)
+      let count = min(bent.count, Int(Double(reference.count - 2) / ratio))
+      var dot = 0.0, a2 = 0.0, b2 = 0.0
+      for n in 0..<count {
+        let pos = Double(n) * ratio
+        let i = Int(pos)
+        let frac = pos - Double(i)
+        let r = Double(reference[i]) * (1 - frac) + Double(reference[i + 1]) * frac
+        let b = Double(bent[n])
+        dot += r * b; a2 += r * r; b2 += b * b
+      }
+      let match = dot / ((a2 * b2).squareRoot() + 1e-12)
+      if match > best.match { best = (cents, match) }
+    }
+    return best
+  }
+
+  /// A centred pitch wheel (0xE0 00 40, value 8192) is what a host sends when the wheel is
+  /// released. It must leave the pitch where it was before the wheel was ever touched, and the
+  /// extremes must give the default +/- 2 semitones.
+  func testPitchBendIsCentredAt8192() throws {
+    let rest = try renderNote(before: [])
+    XCTAssertGreaterThan(rest.reduce(0) { max($0, abs($1)) }, 0.001, "note must be sounding")
+    let centred = transposition(of: try renderNote(before: [(0xE0, 0x00, 0x40)]), from: rest)
+    let up = transposition(of: try renderNote(before: [(0xE0, 0x7F, 0x7F)]), from: rest)
+    let down = transposition(of: try renderNote(before: [(0xE0, 0x00, 0x00)]), from: rest)
+    let half = transposition(of: try renderNote(before: [(0xE0, 0x00, 0x60)]), from: rest)
+    print("PITCH centred=\(centred) up=\(up) down=\(down) halfUp=\(half)")
+    for result in [centred, up, down, half] { XCTAssertGreaterThan(result.match, 0.2, "renders must line up") }
+    XCTAssertEqual(centred.cents, 0, accuracy: 3)
+    // The measured size of a bend depends on the font (a pitch envelope on the attack skews the
+    // alignment: a banjo reads ~145 where a pan flute reads 197), so check the shape of the
+    // mapping, not exact cents: symmetric, monotonic, and half the wheel gives half the bend.
+    XCTAssertTrue((120...215).contains(up.cents), "full up should be about +2 semitones, got \(up.cents)")
+    XCTAssertEqual(down.cents, -up.cents, accuracy: 20)
+    XCTAssertEqual(half.cents, up.cents / 2, accuracy: 15)
+  }
+
   /// Plays a 200 ms note, then returns (peak, rms) of the 300 ms that start 300 ms after note-off.
   private func tailEnergy(reverbMix: Float, cc91: UInt8?) throws -> (peak: Float, rms: Float) {
     let font = try SoundFontFile.read(url: try testFontURL())
