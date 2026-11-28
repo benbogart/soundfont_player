@@ -11,7 +11,11 @@ let package = Package(
   ],
   dependencies: [
     // Pinned to the version SoundFontsPlus ships with; bump deliberately.
-    .package(url: "https://github.com/bradhowes/SF2Lib", exact: "8.14.5")
+    .package(url: "https://github.com/bradhowes/SF2Lib", exact: "8.14.5"),
+    // SF2Lib's own dependency, pinned here because SF2Lib only gives a range and the
+    // .xcodeproj (with its Package.resolved) is not committed: a fresh checkout resolved
+    // DSPHeaders 1.7.3, which SF2Lib 8.14.5 does not compile against (ConstMath::pow).
+    .package(url: "https://github.com/bradhowes/DSPHeaders", exact: "1.5.3")
   ],
   targets: [
     // Plain C++ chorus + reverb kernel for the engine's send buses (MIT).
