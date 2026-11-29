@@ -74,8 +74,13 @@
 	     until App Groups are available. -->
 	<key>UIFileSharingEnabled</key>
 	<true/>
+	<!-- Must stay false. With true, the share sheet offers this app as "open in place", and
+	     for a file that is not in a file provider (a Messages attachment) tapping it crashes
+	     iOS's sharingd (seen on iOS 27.2.1), after which nothing in that share sheet works.
+	     With false, iOS copies the file into Documents/Inbox and hands us that copy, which
+	     PlayerModel.handleIncoming imports and deletes. -->
 	<key>LSSupportsOpeningDocumentsInPlace</key>
-	<true/>
+	<false/>
 	<key>CFBundleDocumentTypes</key>
 	<array>
 		<dict>
@@ -88,6 +93,9 @@
 			<key>LSItemContentTypes</key>
 			<array>
 				<string>com.benbogart.soundfontplayer.sf2</string>
+				<!-- Apple's own system type for .sf2 (conforms to public.audio); Messages and
+				     Mail tag attachments with it, so we must open it too. -->
+				<string>com.soundblaster.soundfont</string>
 			</array>
 		</dict>
 	</array>
