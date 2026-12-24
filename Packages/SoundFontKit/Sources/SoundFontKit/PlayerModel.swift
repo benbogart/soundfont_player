@@ -84,12 +84,22 @@ public final class PlayerModel: ObservableObject {
   /// Rescan the library directory.
   public func refresh() {
     fonts = library.scan()
-    if selectedFontID == nil { selectedFontID = fonts.first?.id }
-    // Make sound out of the box: with nothing chosen yet (and no host state pending), load
-    // the first preset of the first font. A later host restore overrides this.
-    if selection == nil, missingSelection == nil, let first = fonts.first {
-      select(font: first)
+    // Make sound out of the box: with nothing chosen yet, load the first preset of the first
+    // font. The host may restore a song's choice on its own thread at any moment (the scan
+    // above is slow), so only the audio unit can decide whether anything is chosen; our
+    // `selection` may be out of date.
+    if let first = fonts.first, let preset = first.presets.first {
+      do {
+        try audioUnit.loadDefault(font: first, preset: preset)
+      } catch {
+        errorMessage = error.localizedDescription
+      }
     }
+    if selection != audioUnit.selection {
+      selection = audioUnit.selection
+      selectedFontID = selection?.fileName
+    }
+    if selectedFontID == nil { selectedFontID = fonts.first?.id }
     if let missing = missingSelection, fonts.contains(where: { $0.fileName == missing.fileName }) {
       // The file showed up (user imported it); finish the restore.
       if let font = fonts.first(where: { $0.fileName == missing.fileName }), let preset = font.preset(at: missing.presetIndex) {

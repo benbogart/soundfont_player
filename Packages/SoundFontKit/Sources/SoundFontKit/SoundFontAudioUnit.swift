@@ -26,7 +26,18 @@ public final class SoundFontAudioUnit: AUAudioUnit, @unchecked Sendable {
   /// Fires when the host restored a selection whose file is not in this process's library.
   public var selectionMissing: ((FontSelection) -> Void)?
 
-  public private(set) var selection: FontSelection?
+  /// Current font + preset. The host restores it from its own thread while the UI reads it on main.
+  public var selection: FontSelection? {
+    loadLock.lock()
+    defer { loadLock.unlock() }
+    return lockedSelection
+  }
+  private var lockedSelection: FontSelection?
+  /// Held across "change the engine's sound and record it", so the two always agree and
+  /// `loadDefault` cannot slip in over a host restore. Also held while rendering starts and
+  /// stops, which changes how a load reaches the engine. Never held while notifying anyone:
+  /// observers may read `selection` from another thread.
+  private let loadLock = NSLock()
   public let library: SoundFontLibrary
   public let configuration: AudioUnitConfiguration
 
@@ -110,6 +121,21 @@ public final class SoundFontAudioUnit: AUAudioUnit, @unchecked Sendable {
     let format = outputBus.format
     log.info("allocateRenderResources sr=\(format.sampleRate) ch=\(format.channelCount) maxFrames=\(self.maximumFramesToRender)")
 
+    try startRendering(format)
+    // Now that the MIDI scheduling block exists, open the SF2 send levels to match the mixes.
+    sendEffectSendControllers(force: true)
+
+    // A selection restored by the host before the render thread existed was loaded
+    // directly; nothing to do. One set while rendering was sent as SysEx. Either way
+    // the engine already has it.
+  }
+
+  /// Holds `loadLock`: a load picks its route by whether we are rendering, and the host may
+  /// start us from its own thread while the UI is loading the default sound.
+  private func startRendering(_ format: AVAudioFormat) throws {
+    loadLock.lock()
+    defer { loadLock.unlock() }
+
     // The engine always mixes into three busses (dry, chorus send, reverb send) and
     // indexes busses 1 and 2 unconditionally, so configure all three even though we
     // only expose the dry one. Scratch buffers receive the sends.
@@ -126,15 +152,11 @@ public final class SoundFontAudioUnit: AUAudioUnit, @unchecked Sendable {
     }
 
     try super.allocateRenderResources()
-    // Now that the MIDI scheduling block exists, open the SF2 send levels to match the mixes.
-    sendEffectSendControllers(force: true)
-
-    // A selection restored by the host before the render thread existed was loaded
-    // directly; nothing to do. One set while rendering was sent as SysEx. Either way
-    // the engine already has it.
   }
 
   public override func deallocateRenderResources() {
+    loadLock.lock()
+    defer { loadLock.unlock() }
     super.deallocateRenderResources()
     chorusSendBuffer = nil
     reverbSendBuffer = nil
@@ -367,12 +389,28 @@ public final class SoundFontAudioUnit: AUAudioUnit, @unchecked Sendable {
     }
   }
 
-  /// Make `preset` in `font` the active sound. Safe to call at any time.
+  /// Make `preset` in `font` the active sound, as chosen by the user. Safe to call at any time.
   public func load(font: SoundFontFile, preset: PresetInfo) throws {
     try load(selection: FontSelection(font: font, preset: preset), url: font.url)
   }
 
-  private func load(selection: FontSelection, url: URL) throws {
+  /// Load a starting sound, unless the user or the host has already chosen one.
+  public func loadDefault(font: SoundFontFile, preset: PresetInfo) throws {
+    try load(selection: FontSelection(font: font, preset: preset), url: font.url, onlyIfUnset: true)
+  }
+
+  private func load(selection: FontSelection, url: URL, onlyIfUnset: Bool = false) throws {
+    do {
+      loadLock.lock()
+      defer { loadLock.unlock() }
+      if onlyIfUnset, lockedSelection != nil { return }
+      try loadIntoEngine(selection, url: url)
+      lockedSelection = selection
+    }
+    announce(selection)
+  }
+
+  private func loadIntoEngine(_ selection: FontSelection, url: URL) throws {
     let path = std.string(url.path(percentEncoded: false))
     if renderResourcesAllocated {
       // Rendering: hand the file to the render thread via SysEx. The engine loads the file
@@ -384,11 +422,16 @@ public final class SoundFontAudioUnit: AUAudioUnit, @unchecked Sendable {
       let response = engine.loadFileAndPreset(path, selection.presetIndex)
       guard response == .ok else { throw LoadError.engineRejected(selection.fileName) }
     }
-    setSelection(selection)
   }
 
-  private func setSelection(_ selection: FontSelection) {
-    self.selection = selection
+  /// Keep a restored choice that could not be loaded, so saving the song again does not lose it.
+  private func remember(_ selection: FontSelection) {
+    loadLock.lock()
+    defer { loadLock.unlock() }
+    lockedSelection = selection
+  }
+
+  private func announce(_ selection: FontSelection) {
     willChangeValue(for: \.audioUnitShortName)
     shortName = selection.presetName
     didChangeValue(for: \.audioUnitShortName)
@@ -439,7 +482,7 @@ public final class SoundFontAudioUnit: AUAudioUnit, @unchecked Sendable {
   private func restore(_ restored: FontSelection) {
     guard let url = library.url(forFileName: restored.fileName) else {
       log.error("restore: \(restored.fileName, privacy: .public) missing from library")
-      selection = restored
+      remember(restored)
       selectionMissing?(restored)
       return
     }
@@ -448,6 +491,7 @@ public final class SoundFontAudioUnit: AUAudioUnit, @unchecked Sendable {
       selectionRestored?(restored)
     } catch {
       log.error("restore failed: \(error.localizedDescription, privacy: .public)")
+      remember(restored)
       selectionMissing?(restored)
     }
   }
